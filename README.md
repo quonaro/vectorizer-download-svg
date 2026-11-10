@@ -4,19 +4,28 @@ A Tampermonkey userscript that lets you download the fully vectorized SVG from [
 
 ## How it works
 
-Vectorizer.AI renders the vectorized result on a `<canvas>` using the `Path2D` API. This script:
+Vectorizer.AI renders the vectorized result on canvases using the `Path2D` API, split into **tiles** (only the visible tiles are drawn, and tile canvases get reused). This script:
 
 1. Patches `window.Path2D` to record every path command (`moveTo`, `lineTo`, `bezierCurveTo`, `arc`, `ellipse`, etc.) as SVG path data.
-2. Patches `CanvasRenderingContext2D.fill()` / `stroke()` to capture each drawn path together with its transform matrix, fill/stroke style and alpha.
-3. Adds a floating **⬇ SVG** button in the bottom-right corner. Clicking it rebuilds the SVG document (deduplicating preview-pane draws and keeping only the dominant transform), then downloads it as a `.svg` file.
+2. Patches `CanvasRenderingContext2D.fill()` / `stroke()` to capture each drawn path together with its transform matrix, fill/stroke style and alpha. Captures accumulate across all tile canvases and are deduplicated by path + matrix.
+3. Adds a floating **⬇ SVG** button in the bottom-right corner. Clicking it opens a **preview modal**: the rebuilt SVG is rendered live, with controls to fix clipped or missing content before saving:
+   - **Слои / Layers** — how many tile/render groups to include (auto = all fragments of the current render). Fills and outlines are drawn in separate passes with different DPR scales; the script normalizes them to one scale, so both end up in the preview.
+   - **Отступ по краям / Padding** — extra margin around the real content bounding box, in % (fixes shapes cut at the edges).
+   - **Склеивать тайлы / Merge tiles** — replaces each tile's pan offset with a common one, so tile fragments line up into one image. Turn it off if objects get shifted.
+4. The `viewBox` is computed from the actual geometry (including transforms), not from the canvas size, so content outside the canvas is no longer cropped.
+
+> Because vectorizer.ai only rasterizes the tiles it needs, panning/zooming the result once before exporting makes the script collect the whole picture. The preview always shows exactly what will be saved.
 
 Debug helpers are exposed on `window`:
 
 | Helper | Description |
 |---|---|
-| `__vzCaptured` | Array of all captured path draws |
-| `__vzBuild()` | Rebuilds and returns the `<svg>` element |
-| `__vzExport()` | Triggers the download (same as clicking the button) |
+| `__vzCaptured` | Array of captured path draws (deduplicated) |
+| `__vzCollect(opts)` | Groups captured paths into layers; returns `{ groups, items, layers, autoLayers }` |
+| `__vzBuild(opts)` | Rebuilds and returns the `<svg>` element (`{ layers, pad, merge }`) |
+| `__vzExport()` | Opens the preview modal (same as the button) |
+| `__vzDownload()` | Downloads immediately with the current slider values |
+| `__vzInfo` | Info about the last build (layer count, path count, viewBox) |
 | `__vzClear()` | Clears the captured path buffer |
 | `__vzMarkers` | Installation progress markers |
 
@@ -41,7 +50,10 @@ Debug helpers are exposed on `window`:
 
    ![Vectorized result with the floating SVG export button](screenshots/02-result-with-button.png)
 
-3. Click the button — the file is downloaded as `*.svg` and opens as real vector art:
+3. Click the button — a preview modal opens. Check that everything is visible, then adjust if needed:
+   - **Слои** — raise it if some elements are missing from the preview.
+   - **Отступ по краям** — raise it if the artwork touches/crosses the edges.
+4. Click **⬇ Скачать SVG** — the file is downloaded and opens as real vector art:
 
    ![Downloaded SVG opened in the browser](screenshots/03-downloaded-svg.png)
 
