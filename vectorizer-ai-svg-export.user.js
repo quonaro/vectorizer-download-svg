@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name             vectorizer.ai free SVG export (floating button)
 // @match            https://vectorizer.ai/*
-// @version          8.2
+// @version          8.3
 // @description      Captures vectorized Path2D draws and exports as SVG with a preview modal and layer/padding sliders.
 // @updateURL        https://raw.githubusercontent.com/quonaro/vectorizer-download-svg/main/vectorizer-ai-svg-export.user.js
 // @downloadURL      https://raw.githubusercontent.com/quonaro/vectorizer-download-svg/main/vectorizer-ai-svg-export.user.js
@@ -18,7 +18,7 @@ try {
   window.__vzMarkers = ['v7 start'];
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
-  // Все захваченные пути: {d, m, fill, stroke, sw, alpha, canvasId, seq}
+  // All captured paths: {d, m, fill, stroke, sw, alpha, canvasId, seq}
   const captured = (window.__vzCaptured = []);
   let seq = 0;
   let canvasSeq = 0;
@@ -82,7 +82,7 @@ try {
 
   const captureIndex = new Map();
   function record(rec) {
-    // тип отрисовки в ключе: иначе stroke того же пути затирает его fill
+    // draw kind goes into the key: otherwise a stroke of the same path overwrites its fill
     const k = rec.d + '|' + rec.m + '|' + (rec.stroke !== undefined ? 's' : 'f');
     const prev = captureIndex.get(k);
     if (prev) {
@@ -141,7 +141,7 @@ try {
     const v = m.split(' ');
     return Number(v[4]).toFixed(1) + ',' + Number(v[5]).toFixed(1);
   }
-  // тип отрисовки: заливка или обводка (один и тот же путь может быть и тем, и другим)
+  // draw kind: fill or stroke (the same path can be both)
   const kind = c => c.stroke !== undefined ? 's' : 'f';
 
   function pathsGroup(items) {
@@ -166,7 +166,7 @@ try {
     return { g, maxSw };
   }
 
-  // bbox группы с учётом трансформов (getBBox у <g> их учитывает)
+  // group bbox including transforms (getBBox on <g> accounts for them)
   function bboxOf(items, w, h) {
     try {
       const svg = document.createElementNS(SVG_NS, 'svg');
@@ -185,25 +185,25 @@ try {
     return null;
   }
 
-  // opts: { layers: 1..N, pad: % отступ, merge: склеивать тайлы }
+  // opts: { layers: 1..N, pad: % padding, merge: merge tiles }
   function collect(opts) {
     opts = opts || {};
     const merge = opts.merge !== false;
     if (!captured.length) return null;
 
-    // 1) схлопываем одинаковые отрисовки (тот же путь + та же матрица + тип), оставляя последнюю
+    // 1) collapse identical draws (same path + same matrix + kind), keeping the last one
     const seen = new Map();
     for (const c of captured) seen.set(c.d + '|' + qKey(c.m) + '|' + kind(c), c);
     const raw = [...seen.values()];
 
-    // 2) опорный масштаб отрисовки (a,b,c,d) — по числу путей
+    // 2) reference draw scale (a,b,c,d) — weighted by number of paths
     const linCount = {};
     for (const c of raw) { const k = linKey(c.m); linCount[k] = (linCount[k] || 0) + 1; }
     const domLin = Object.keys(linCount).sort((a, b) => linCount[b] - linCount[a])[0];
     const base = domLin.split(',').map(Number);
 
-    // 3) опорное смещение для каждого масштаба: сайт рисует картинку тайлами,
-    //    каждый тайл — свой canvas со своим сдвигом, но путь остаётся в координатах изображения
+    // 3) reference offset for each scale: the site draws the image in tiles,
+    //    each tile is its own canvas with its own offset, but paths stay in image coordinates
     const trMap = {};
     if (merge) for (const c of raw) {
       const k = linKey(c.m), t = trKey(c.m);
@@ -214,9 +214,9 @@ try {
     for (const k in trMap) refTr[k] = Object.keys(trMap[k]).sort((a, b) => trMap[k][b] - trMap[k][a])[0].split(',');
     const bt = refTr[domLin] || ['0', '0'];
 
-    // 4) выравниваем тайлы и проходы: все матрицы приводим к опорному масштабу и сдвигу.
-    //    Сайт рисует заливки и обводки разными проходами/канвасами с разным dpr-масштабом,
-    //    а координаты путей при этом остаются в координатах изображения
+    // 4) align tiles and passes: bring every matrix to the reference scale and offset.
+    //    The site draws fills and strokes in separate passes/canvases with different dpr scales,
+    //    while path coordinates stay in image coordinates
     const items = raw.map(c => {
       const key = qKey(c.m);
       const lin = linKey(c.m);
@@ -226,13 +226,13 @@ try {
       };
     });
 
-    // 5) после выравнивания дубликаты тайлов/проходов становятся идентичными — убираем
+    // 5) after alignment tile/pass duplicates become identical — drop them
     const seen2 = new Map();
     for (const c of items) seen2.set(c.d + '|' + c.m + '|' + kind(c), c);
     const uniq = [...seen2.values()].sort((a, b) => a.seq - b.seq);
     if (!uniq.length) return null;
 
-    // 6) слой = группа по исходной матрице (тайл/проход)
+    // 6) layer = group by original matrix (tile/pass)
     const groups = new Map();
     for (const c of uniq) {
       let g = groups.get(c.key);
@@ -241,7 +241,7 @@ try {
     }
     const list = [...groups.values()].sort((a, b) =>
       (Number(b.dom) - Number(a.dom)) || (b.items.length - a.items.length) || (b.last - a.last));
-    // с выравниванием все группы уже в одной системе координат — по умолчанию берём все
+    // after alignment all groups share one coordinate system — use all of them by default
     const autoLayers = merge ? list.length : 1;
 
     const requested = Number(opts.layers);
@@ -263,7 +263,7 @@ try {
     svg.setAttribute('xmlns', SVG_NS);
     svg.appendChild(built.g);
 
-    // viewBox по реальному bbox контента, а не по размеру canvas (иначе края обрезаются)
+    // viewBox from the real content bbox, not the canvas size (otherwise edges get cropped)
     const bb = bboxOf(data.items, 1000, 1000);
     let vb = { x: 0, y: 0, w: 1000, h: 1000 };
     if (bb) {
@@ -322,34 +322,34 @@ try {
     el.innerHTML =
       '<div style="display:flex;flex-direction:column;width:min(920px,96vw);max-height:92vh;background:#17181c;color:#e8e8ea;border:1px solid #2c2e36;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.6);overflow:hidden">' +
         '<div style="display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid #2c2e36">' +
-          '<strong style="font-size:15px">Предпросмотр SVG</strong>' +
+          '<strong style="font-size:15px">SVG Preview</strong>' +
           '<span id="vz-meta" style="color:#9aa0ad;font-size:12px"></span>' +
           '<span style="flex:1"></span>' +
-          '<button id="vz-close" title="Закрыть" style="background:none;border:none;color:#9aa0ad;font-size:22px;line-height:1;cursor:pointer;padding:0 4px">×</button>' +
+          '<button id="vz-close" title="Close" style="background:none;border:none;color:#9aa0ad;font-size:22px;line-height:1;cursor:pointer;padding:0 4px">×</button>' +
         '</div>' +
         '<div style="flex:1;min-height:180px;overflow:auto;padding:16px;display:flex;align-items:center;justify-content:center;background-color:#26272e;background-image:linear-gradient(45deg,#2f3038 25%,transparent 25%,transparent 75%,#2f3038 75%),linear-gradient(45deg,#2f3038 25%,transparent 25%,transparent 75%,#2f3038 75%);background-size:20px 20px;background-position:0 0,10px 10px">' +
           '<div id="vz-preview" style="display:flex;align-items:center;justify-content:center;width:100%"></div>' +
         '</div>' +
         '<div style="display:grid;gap:10px;padding:16px 18px;border-top:1px solid #2c2e36">' +
           '<label style="display:grid;grid-template-columns:150px 1fr 64px;align-items:center;gap:12px">' +
-            '<span style="color:#c9ccd4">Слои</span>' +
+            '<span style="color:#c9ccd4">Layers</span>' +
             '<input id="vz-layers" type="range" min="1" max="1" step="1" value="1" style="width:100%;accent-color:#5cb85c">' +
             '<span id="vz-layers-val" style="text-align:right;color:#9aa0ad;font-variant-numeric:tabular-nums">1/1</span>' +
           '</label>' +
           '<label style="display:grid;grid-template-columns:150px 1fr 64px;align-items:center;gap:12px">' +
-            '<span style="color:#c9ccd4">Отступ по краям</span>' +
+            '<span style="color:#c9ccd4">Edge padding</span>' +
             '<input id="vz-pad" type="range" min="0" max="20" step="0.5" value="2" style="width:100%;accent-color:#5cb85c">' +
             '<span id="vz-pad-val" style="text-align:right;color:#9aa0ad;font-variant-numeric:tabular-nums">2%</span>' +
           '</label>' +
           '<div id="vz-note" style="color:#7f8593;font-size:12px"></div>' +
           '<label style="display:flex;align-items:center;gap:10px;color:#c9ccd4;cursor:pointer;margin-top:2px">' +
             '<input id="vz-merge" type="checkbox" checked style="width:15px;height:15px;accent-color:#5cb85c;cursor:pointer">' +
-            '<span>Склеивать тайлы / фрагменты (убирать сдвиг)</span>' +
+            '<span>Merge tiles / fragments (remove offsets)</span>' +
           '</label>' +
         '</div>' +
         '<div style="display:flex;gap:10px;justify-content:flex-end;padding:14px 18px;border-top:1px solid #2c2e36;background:#141519">' +
-          '<button id="vz-cancel" style="padding:10px 16px;border-radius:9px;border:1px solid #3a3d47;background:transparent;color:#c9ccd4;font:600 13px sans-serif;cursor:pointer">Отмена</button>' +
-          '<button id="vz-download" style="padding:10px 18px;border-radius:9px;border:none;background:#5cb85c;color:#fff;font:600 13px sans-serif;cursor:pointer">⬇ Скачать SVG</button>' +
+          '<button id="vz-cancel" style="padding:10px 16px;border-radius:9px;border:1px solid #3a3d47;background:transparent;color:#c9ccd4;font:600 13px sans-serif;cursor:pointer">Cancel</button>' +
+          '<button id="vz-download" style="padding:10px 18px;border-radius:9px;border:none;background:#5cb85c;color:#fff;font:600 13px sans-serif;cursor:pointer">⬇ Download SVG</button>' +
         '</div>' +
       '</div>';
     document.body.appendChild(el);
@@ -370,7 +370,7 @@ try {
     host.textContent = '';
     ui.svg = svg;
     if (!svg) {
-      host.innerHTML = '<span style="color:#9aa0ad">Ничего не захвачено — сначала векторизуйте изображение</span>';
+      host.innerHTML = '<span style="color:#9aa0ad">Nothing captured — vectorize an image first</span>';
       modal.querySelector('#vz-meta').textContent = '';
       return;
     }
@@ -378,7 +378,7 @@ try {
     host.appendChild(svg);
     const info = window.__vzInfo;
     if (ui.auto) ui.layers = info.autoLayers;
-    modal.querySelector('#vz-meta').textContent = info.paths + ' paths · слой ' + info.layers + '/' + info.groups +
+    modal.querySelector('#vz-meta').textContent = info.paths + ' paths · layer ' + info.layers + '/' + info.groups +
       ' · ' + Math.round(info.viewBox[2]) + '×' + Math.round(info.viewBox[3]);
     const ls = modal.querySelector('#vz-layers');
     ls.max = String(Math.max(1, info.groups));
@@ -387,8 +387,8 @@ try {
     modal.querySelector('#vz-layers-val').textContent = info.layers + '/' + info.groups;
     modal.querySelector('#vz-pad-val').textContent = ui.pad + '%';
     modal.querySelector('#vz-note').textContent = ui.merge && info.groups > 1
-      ? 'Фрагменты склеены автоматически. Если элементы сместились — выключите «Склеивать тайлы». Обрезано по краям — добавьте отступ.'
-      : 'Если чего-то не хватает — пролистайте/подвиньте картинку на сайте (он рисует только видимые части) и откройте превью снова.';
+      ? 'Fragments were merged automatically. If elements look shifted, turn off "Merge tiles". If edges are cut off, increase the padding.'
+      : 'Missing something? Pan/scroll the image on the site (it only draws visible parts) and open the preview again.';
   }
 
   function openPreview() {
@@ -403,14 +403,99 @@ try {
   function closePreview() { if (modal) modal.style.display = 'none'; }
 
   // ---------- floating button ----------
+  const BTN_POS_KEY = 'vzBtnPos';
+
+  function clampBtnPos(x, y, btn) {
+    const w = btn.offsetWidth || 120, h = btn.offsetHeight || 40;
+    const maxX = Math.max(0, window.innerWidth - w);
+    const maxY = Math.max(0, window.innerHeight - h);
+    return { x: Math.min(Math.max(0, x), maxX), y: Math.min(Math.max(0, y), maxY) };
+  }
+
+  function saveBtnPos(btn) {
+    try {
+      localStorage.setItem(BTN_POS_KEY, JSON.stringify({ x: btn.offsetLeft, y: btn.offsetTop }));
+    } catch (e) {}
+  }
+
+  function applyBtnPos(btn) {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(BTN_POS_KEY) || 'null'); } catch (e) {}
+    btn.style.left = 'auto'; btn.style.top = 'auto'; btn.style.right = '20px'; btn.style.bottom = '20px';
+    if (!saved || typeof saved.x !== 'number' || typeof saved.y !== 'number') return;
+    // reset right/bottom so the button lives in the left/top coordinate system
+    btn.style.right = 'auto'; btn.style.bottom = 'auto';
+    btn.style.left = '0px'; btn.style.top = '0px';
+    const p = clampBtnPos(saved.x, saved.y, btn);
+    btn.style.left = p.x + 'px'; btn.style.top = p.y + 'px';
+  }
+
+  function enableDrag(btn) {
+    let down = false, moved = false, startX = 0, startY = 0, origX = 0, origY = 0, pid = null;
+
+    btn.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      down = true; moved = false; pid = e.pointerId;
+      startX = e.clientX; startY = e.clientY;
+      const r = btn.getBoundingClientRect();
+      origX = r.left; origY = r.top;
+    });
+
+    btn.addEventListener('pointermove', e => {
+      if (!down || e.pointerId !== pid) return;
+      const dx = e.clientX - startX, dy = e.clientY - startY;
+      if (!moved) {
+        if (Math.hypot(dx, dy) < 4) return;
+        moved = true;
+        try { btn.setPointerCapture(pid); } catch (err) {}
+        btn.style.right = 'auto'; btn.style.bottom = 'auto';
+        btn.style.cursor = 'grabbing';
+        btn.style.transition = 'none';
+        document.body.style.userSelect = 'none';
+      }
+      const p = clampBtnPos(origX + dx, origY + dy, btn);
+      btn.style.left = p.x + 'px'; btn.style.top = p.y + 'px';
+      e.preventDefault();
+    });
+
+    function end(e) {
+      if (!down || (e && e.pointerId !== undefined && e.pointerId !== pid)) return;
+      down = false;
+      btn.style.cursor = 'pointer';
+      document.body.style.userSelect = '';
+      if (moved) {
+        saveBtnPos(btn);
+        // suppress the click the browser fires after a drag
+        btn.dataset.dragged = '1';
+        setTimeout(() => { btn.dataset.dragged = ''; }, 0);
+      }
+      pid = null;
+    }
+    btn.addEventListener('pointerup', end);
+    btn.addEventListener('pointercancel', end);
+
+    btn.addEventListener('click', e => {
+      if (btn.dataset.dragged) { e.stopPropagation(); e.preventDefault(); return; }
+      openPreview();
+    });
+
+    window.addEventListener('resize', () => {
+      if (btn.style.left === 'auto') return;
+      const p = clampBtnPos(btn.offsetLeft, btn.offsetTop, btn);
+      btn.style.left = p.x + 'px'; btn.style.top = p.y + 'px';
+      saveBtnPos(btn);
+    });
+  }
+
   function mkBtn() {
     if (document.getElementById('vz-export-btn')) return;
     const btn = document.createElement('button');
     btn.id = 'vz-export-btn';
     btn.textContent = '⬇ SVG (0)';
-    btn.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:2147483646;padding:12px 18px;border-radius:10px;border:none;background:#5cb85c;color:#fff;font:600 14px/1 sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35)';
-    btn.onclick = openPreview;
+    btn.style.cssText = 'position:fixed;z-index:2147483646;padding:12px 18px;border-radius:10px;border:none;background:#5cb85c;color:#fff;font:600 14px/1 sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35);touch-action:none';
     (document.body || document.documentElement).appendChild(btn);
+    applyBtnPos(btn);
+    enableDrag(btn);
     setInterval(() => {
       if (btn.dataset.flash) return;
       if (modal && modal.style.display === 'flex') return;
@@ -424,7 +509,7 @@ try {
   window.__vzExport = openPreview;
   window.__vzDownload = () => { const s = buildSvg({ layers: ui.auto ? 0 : ui.layers, pad: ui.pad, merge: ui.merge }); if (s) download(s); };
   window.__vzClear = () => { captured.length = 0; captureIndex.clear(); };
-  window.__vzMarkers.push('v8.1 done');
+  window.__vzMarkers.push('v8.3 done');
   console.log('[vz-export] installed', window.__vzMarkers);
 } catch(e){ window.__vzError = e.message + '\\n' + e.stack; console.error('[vz-export] FAILED:', e); }
 `;
